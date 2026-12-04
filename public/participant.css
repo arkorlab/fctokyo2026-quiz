@@ -1,0 +1,180 @@
+/* The participant screen: one column, sized for a phone held upright. */
+
+.wrap {
+  display: grid;
+  gap: var(--space-related);
+  width: 100%;
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: var(--space-stack) 1rem 0;
+}
+
+.question {
+  display: grid;
+  gap: var(--space-stack);
+  padding: 1.25rem;
+}
+
+.question-title {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.timer {
+  display: grid;
+  gap: var(--space-inline);
+}
+
+.timer .timer-value {
+  font-size: 2rem;
+  line-height: 2.5rem;
+}
+
+.timer[data-tone='warn'] .timer-value {
+  color: var(--warning);
+}
+
+/* The two answers: as large as the screen allows, one thumb each. */
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-related);
+}
+
+.choice {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--space-inline);
+  min-height: 8.5rem;
+  padding: var(--space-stack);
+  border: var(--stroke) solid var(--control-border);
+  border-radius: var(--radius-ui);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition:
+    background-color 120ms,
+    border-color 120ms,
+    color 120ms,
+    transform 80ms,
+    opacity 160ms;
+}
+
+.choice .glyph {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.choice-label {
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.choice-note {
+  min-height: 1rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.choice:hover:not(:disabled) {
+  background: var(--subtle);
+}
+
+.choice:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.choice:disabled {
+  cursor: not-allowed;
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.choice:disabled .glyph {
+  opacity: 0.45;
+}
+
+/* The answer this screen gave: Arkor's inverse fill. */
+.choice[aria-pressed='true'],
+.choice[aria-pressed='true']:disabled {
+  border-color: var(--inverse-bg);
+  background: var(--inverse-bg);
+  color: var(--inverse-fg);
+  opacity: 1;
+}
+
+.choice[aria-pressed='true'] .glyph {
+  opacity: 1;
+}
+
+.choice[aria-pressed='true'] .glyph path {
+  stroke: var(--white);
+}
+
+.choice[aria-pressed='true'] .choice-note {
+  color: inherit;
+}
+
+.choice[data-pending='true'] {
+  opacity: 0.6;
+}
+
+.hint {
+  min-height: 1.25rem;
+  padding: 0 0.25rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.hint[data-tone='strong'] {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.results {
+  display: grid;
+  gap: var(--space-stack);
+  padding: 1.25rem;
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-related);
+  padding: var(--space-stack);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-ui);
+  background: var(--surface);
+}
+
+.verdict .glyph {
+  width: 2rem;
+  height: 2rem;
+}
+
+.verdict-title {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+
+@media (min-width: 30rem) {
+  .wrap {
+    padding-top: var(--space-group);
+  }
+
+  .choice {
+    min-height: 10rem;
+  }
+}

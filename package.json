@@ -1,0 +1,21 @@
+{
+  "name": "fctokyo2026-quiz",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Real-time two-choice CSP quiz for conference talks (Hono + D1 + SSE).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "typecheck": "tsc --noEmit",
+    "loadtest": "node scripts/loadtest.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.171.0"
+  }
+}

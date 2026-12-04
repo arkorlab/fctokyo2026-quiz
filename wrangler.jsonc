@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fctokyo2026-quiz",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    // The API always runs in the Worker; everything else is a static file.
+    "run_worker_first": ["/api/*"]
+  },
+  // On Arkor, register a D1 binding named DB on the project's Bindings page. The ID below is only
+  // for local development (`wrangler dev`); Arkor maps the binding by name and applies migrations/.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fctokyo2026-quiz",
+      "database_id": "00000000-0000-4000-8000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

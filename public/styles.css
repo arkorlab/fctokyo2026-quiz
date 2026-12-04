@@ -1,0 +1,676 @@
+/*
+ * Arkor's product UI, by hand: monochrome oklch greys, Geist, the black primary button, an 8px
+ * radius and 1px hairlines. Green, red and amber appear only where they mean something (安全, 危険,
+ * time running out), always beside a word and a glyph that say it too.
+ */
+
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  --white: oklch(100% 0 0);
+  --gray-50: oklch(98% 0 0);
+  --gray-100: oklch(95% 0 0);
+  --gray-200: oklch(90% 0 0);
+  --gray-300: oklch(82% 0 0);
+  --gray-400: oklch(70% 0 0);
+  --gray-500: oklch(58% 0 0);
+  --gray-600: oklch(48% 0 0);
+  --gray-700: oklch(38% 0 0);
+  --gray-800: oklch(28% 0 0);
+  --gray-900: oklch(18% 0 0);
+  --gray-950: oklch(10% 0 0);
+
+  --bg: var(--white);
+  --fg: var(--gray-950);
+  --muted: var(--gray-600);
+  --subtle: var(--gray-100);
+  --border: var(--gray-300);
+  --control-border: var(--gray-500);
+  --inverse-bg: var(--gray-950);
+  --inverse-fg: var(--white);
+  --inverse-hover: var(--gray-700);
+  --canvas: oklch(96% 0 0);
+  --line: oklch(91% 0 0);
+  --surface: oklch(97.5% 0 0);
+  --accent: oklch(92.5% 0 0);
+
+  --success: oklch(48% 0.13 150);
+  --success-solid: oklch(60% 0.16 150);
+  --success-subtle: oklch(96.5% 0.03 150);
+  --warning: oklch(50% 0.12 65);
+  --warning-solid: oklch(68% 0.16 70);
+  --danger: oklch(52% 0.19 27);
+  --danger-solid: oklch(58% 0.21 27);
+  --danger-subtle: oklch(96.5% 0.02 20);
+
+  --radius-ui: 0.5rem;
+  --radius-inset: 0.25rem;
+  --stroke: 1px;
+  --stroke-focus: 2px;
+
+  --space-inline: 0.5rem;
+  --space-related: 0.75rem;
+  --space-stack: 1rem;
+  --space-group: 1.5rem;
+  --space-section: 2rem;
+  --space-card: 1.5rem;
+
+  --font-sans:
+    'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Hiragino Sans',
+    'Noto Sans JP', sans-serif;
+  --font-mono:
+    'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --tracking-copy: -0.011em;
+  --tracking-headline: -0.055em;
+
+  --shadow-sm: 0 1px 2px oklch(0% 0 0 / 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--gray-950);
+    --fg: var(--gray-50);
+    --muted: var(--gray-400);
+    --subtle: var(--gray-900);
+    --border: var(--gray-700);
+    --inverse-bg: var(--gray-50);
+    --inverse-fg: var(--gray-950);
+    --inverse-hover: var(--gray-300);
+    --canvas: oklch(7% 0 0);
+    --line: oklch(24% 0 0);
+    --surface: oklch(14% 0 0);
+    --accent: oklch(21% 0 0);
+
+    --success: oklch(78% 0.14 150);
+    --success-solid: oklch(70% 0.15 150);
+    --success-subtle: oklch(24% 0.04 150);
+    --warning: oklch(82% 0.12 80);
+    --warning-solid: oklch(76% 0.14 75);
+    --danger: oklch(74% 0.14 25);
+    --danger-solid: oklch(66% 0.18 25);
+    --danger-subtle: oklch(24% 0.05 25);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  letter-spacing: var(--tracking-copy);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: var(--stroke-focus) solid var(--fg);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ header -------------------- */
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-related);
+  min-height: 3.5rem;
+  padding: 0.625rem 1rem;
+  background: var(--bg);
+  border-bottom: var(--stroke) solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-inline);
+  min-width: 0;
+  font-weight: 600;
+}
+
+.mark {
+  flex: none;
+  width: 2.125rem;
+  height: 2.125rem;
+  padding: 0.1875rem;
+  border: var(--stroke) solid var(--line);
+  border-radius: 9999px;
+  background: var(--white);
+  object-fit: contain;
+}
+
+.brand-sep {
+  color: var(--border);
+  font-weight: 400;
+}
+
+.brand-page {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-inline);
+}
+
+/* ------------------------------------------------------------------ surfaces ------------------ */
+
+.card {
+  background: var(--bg);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-ui);
+  padding: var(--space-card);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-inline);
+}
+
+.between {
+  justify-content: space-between;
+}
+
+.caption {
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.section-title {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A rectangular label, as Arkor's badges are: 8px radius, hairline, a glyph and a word. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-ui);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dot {
+  flex: none;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: var(--muted);
+}
+
+.badge[data-tone='live'] .dot {
+  background: var(--success-solid);
+}
+
+.badge[data-tone='warn'] .dot {
+  background: var(--warning-solid);
+}
+
+.badge[data-tone='open'] {
+  border-color: var(--fg);
+}
+
+.badge[data-tone='open'] .dot {
+  background: var(--success-solid);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Status glyphs: a filled disc with a check (安全) or a cross (危険). */
+.glyph {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.glyph circle {
+  fill: var(--muted);
+}
+
+.glyph path {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.glyph[data-choice='safe'] circle {
+  fill: var(--success-solid);
+}
+
+.glyph[data-choice='danger'] circle {
+  fill: var(--danger-solid);
+}
+
+/* ------------------------------------------------------------------ buttons ------------------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-inline);
+  min-height: 2.25rem;
+  padding: 0.5rem 1rem;
+  border: var(--stroke) solid transparent;
+  border-radius: var(--radius-ui);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms,
+    color 120ms,
+    border-color 120ms;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+}
+
+.button-primary {
+  background: var(--inverse-bg);
+  color: var(--inverse-fg);
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--inverse-hover);
+}
+
+.button-primary:disabled {
+  background: var(--gray-400);
+}
+
+.button-secondary {
+  border-color: var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.button-secondary:hover:not(:disabled) {
+  background: var(--subtle);
+}
+
+.button-secondary:disabled,
+.button-destructive:disabled,
+.button-ghost:disabled {
+  color: var(--muted);
+}
+
+.button-secondary[aria-pressed='true'] {
+  border-color: var(--fg);
+  background: var(--inverse-bg);
+  color: var(--inverse-fg);
+}
+
+.button-destructive {
+  border-color: var(--border);
+  background: var(--bg);
+  color: var(--danger);
+}
+
+.button-destructive:hover:not(:disabled) {
+  background: var(--danger-subtle);
+}
+
+.button-ghost {
+  background: transparent;
+  color: var(--fg);
+}
+
+.button-ghost:hover:not(:disabled) {
+  background: var(--subtle);
+}
+
+.button-sm {
+  min-height: 2rem;
+  padding: 0 0.75rem;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.25rem;
+  padding: 0 0.25rem;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-inset);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.125rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.button-primary kbd,
+.button-secondary[aria-pressed='true'] kbd {
+  border-color: transparent;
+  background: oklch(100% 0 0 / 0.16);
+  color: inherit;
+}
+
+/* ------------------------------------------------------------------ policy -------------------- */
+
+.policy {
+  margin: 0;
+  padding: var(--space-stack);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-ui);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  line-height: 1.75rem;
+  letter-spacing: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.policy .directive {
+  font-weight: 600;
+}
+
+/* One source expression never breaks in the middle. */
+.policy .token {
+  white-space: nowrap;
+}
+
+.policy .token-risky {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+  text-decoration-color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ timer --------------------- */
+
+.timer-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.timer-unit {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.meter {
+  position: relative;
+  width: 100%;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--subtle);
+}
+
+.meter-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: var(--fg);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.meter-fill[data-tone='warn'] {
+  background: var(--warning-solid);
+}
+
+/* ------------------------------------------------------------------ results ------------------- */
+
+.results-list {
+  display: grid;
+  gap: var(--space-stack);
+}
+
+.result {
+  display: grid;
+  gap: var(--space-inline);
+  transition: opacity 200ms;
+}
+
+.result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-inline);
+}
+
+.result-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-inline);
+  font-weight: 600;
+}
+
+.result-figures {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-inline);
+  font-variant-numeric: tabular-nums;
+}
+
+.result-count {
+  color: var(--muted);
+}
+
+.result-pct {
+  min-width: 3.5ch;
+  text-align: right;
+  font-weight: 600;
+}
+
+.bar {
+  height: 0.75rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--subtle);
+}
+
+.bar-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 400ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.result[data-choice='safe'] .bar-fill {
+  background: var(--success-solid);
+}
+
+.result[data-choice='danger'] .bar-fill {
+  background: var(--danger-solid);
+}
+
+.result[data-outcome='wrong'] {
+  opacity: 0.4;
+}
+
+.correct-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.375rem;
+  padding: 0 0.5rem;
+  border-radius: var(--radius-ui);
+  background: var(--inverse-bg);
+  color: var(--inverse-fg);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+}
+
+.explanation {
+  color: var(--muted);
+}
+
+.explanation code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: var(--fg);
+}
+
+/* ------------------------------------------------------------------ footer -------------------- */
+
+.foot {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-inline);
+  padding: var(--space-stack) 1rem calc(var(--space-section) + env(safe-area-inset-bottom));
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.conn[data-state='live'] .dot {
+  background: var(--success-solid);
+}
+
+.conn[data-state='reconnecting'] .dot,
+.conn[data-state='polling'] .dot {
+  background: var(--warning-solid);
+}
+
+/* ------------------------------------------------------------------ forms --------------------- */
+
+.field {
+  display: grid;
+  gap: var(--space-inline);
+}
+
+.label {
+  font-weight: 500;
+}
+
+.input {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.5rem 0.75rem;
+  border: var(--stroke) solid var(--control-border);
+  border-radius: var(--radius-ui);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.input:focus-visible {
+  outline-offset: 0;
+}
+
+.alert {
+  display: flex;
+  gap: var(--space-inline);
+  padding: var(--space-stack);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-ui);
+  background: var(--bg);
+}
+
+.alert-title {
+  font-weight: 600;
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
