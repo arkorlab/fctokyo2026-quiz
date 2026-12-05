@@ -1,7 +1,22 @@
 import { Hono, type Context } from 'hono';
-import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
-import { createSigned, randomId, safeEqual, verifySigned } from './auth.ts';
+import {
+  ADMIN_SESSION_MS,
+  MIN_ADMIN_PASSWORD_LENGTH,
+  adminPasswordState,
+  clearLoginFailures,
+  closeAdminSession,
+  issueParticipant,
+  loginBlockedFor,
+  openAdminSession,
+  randomToken,
+  recordLoginFailure,
+  safeEqual,
+  verifyAdminSession,
+  verifyParticipant,
+} from './auth.ts';
 import {
   applyHostAction,
   castVote,
@@ -11,23 +26,21 @@ import {
   type HostAction,
   type Snapshot,
 } from './db.ts';
+import { adminPage } from './pages/admin.ts';
+import { participantPage } from './pages/participant.ts';
 import { DURATION_MS, QUESTIONS, QUESTION_IDS, questionById, type Choice, type QuestionId } from './quiz.ts';
 
 interface Env {
   readonly DB: D1Database;
-  readonly ASSETS: Fetcher;
-  /** Protects /admin. Without it the host controls stay locked. */
+  /** Protects /admin. Unset or shorter than 12 characters, the host controls stay locked. */
   readonly ADMIN_PASSWORD?: string;
-  /** Optional: signs participant session cookies. Falls back to a key derived from ADMIN_PASSWORD. */
+  /** Optional, 32+ characters: signs participant cookies. Otherwise a random key kept in D1. */
   readonly SESSION_SECRET?: string;
 }
 
 type AppContext = Context<{ Bindings: Env }>;
 
-const SID_COOKIE = 'quiz_sid';
-const ADMIN_COOKIE = 'quiz_admin';
 const SID_MAX_AGE_S = 7 * 24 * 60 * 60;
-const ADMIN_MAX_AGE_S = 12 * 60 * 60;
 
 /** How often a stream looks at the shared snapshot, and how old that snapshot may be. */
 const TICK_MS = 500;
@@ -47,44 +60,71 @@ const STREAM_LIFETIME_MS = 120_000;
 const STREAM_LIFETIME_JITTER_MS = 30_000;
 const STREAM_QUERY_BUDGET = 40;
 
+/** Every request body the API accepts is a few dozen bytes of JSON. */
+const MAX_BODY_BYTES = 4 * 1024;
+const MAX_PASSWORD_LENGTH = 256;
+const FAILED_LOGIN_DELAY_MS = 400;
+
 const app = new Hono<{ Bindings: Env }>();
 
-function sessionSecret(env: Env): string {
-  return `sid:${env.SESSION_SECRET ?? env.ADMIN_PASSWORD ?? 'local-development-only'}`;
-}
-
-function adminSecret(env: Env): string | undefined {
-  return env.ADMIN_PASSWORD === undefined || env.ADMIN_PASSWORD === ''
-    ? undefined
-    : `admin:${env.ADMIN_PASSWORD}`;
-}
+/* ------------------------------------------------------------------ cookies ------------------ */
 
 function isSecure(c: AppContext): boolean {
   return new URL(c.req.url).protocol === 'https:';
 }
 
-/** The participant's session id, from its signed cookie, or a new one set on this response. */
-async function ensureSession(c: AppContext): Promise<string> {
-  const secret = sessionSecret(c.env);
-  const existing = await verifySigned(secret, 'sid', getCookie(c, SID_COOKIE));
+/**
+ * `__Host-` cookies are HTTPS-only, host-only and Path=/, so no subdomain or plain-HTTP response
+ * can set or shadow them. Local development over http://127.0.0.1 uses plain names.
+ */
+function cookieName(c: AppContext, base: 'sid' | 'admin'): string {
+  return isSecure(c) ? `__Host-${base}` : `quiz_${base}`;
+}
+
+function cookieOptions(c: AppContext, sameSite: 'Lax' | 'Strict', maxAge: number) {
+  return { path: '/', httpOnly: true, secure: isSecure(c), sameSite, maxAge } as const;
+}
+
+/** The participant's id from its signed cookie, if it has one. */
+function currentParticipant(c: AppContext): Promise<string | undefined> {
+  return verifyParticipant(c.env, getCookie(c, cookieName(c, 'sid')));
+}
+
+/** The participant's id, or a new one whose cookie is set on this response. */
+async function ensureParticipant(c: AppContext): Promise<string> {
+  const existing = await currentParticipant(c);
   if (existing !== undefined) return existing;
-  const id = randomId();
-  setCookie(c, SID_COOKIE, await createSigned(secret, 'sid', id), {
-    path: '/',
-    httpOnly: true,
-    secure: isSecure(c),
-    sameSite: 'Lax',
-    maxAge: SID_MAX_AGE_S,
-  });
+  const { id, cookie } = await issueParticipant(c.env);
+  setCookie(c, cookieName(c, 'sid'), cookie, cookieOptions(c, 'Lax', SID_MAX_AGE_S));
   return id;
 }
 
-async function isAdmin(c: AppContext): Promise<boolean> {
-  const secret = adminSecret(c.env);
-  if (secret === undefined) return false;
-  const expires = await verifySigned(secret, 'admin', getCookie(c, ADMIN_COOKIE));
-  return expires !== undefined && Number(expires) > Date.now();
+function isHost(c: AppContext): Promise<boolean> {
+  return verifyAdminSession(c.env, getCookie(c, cookieName(c, 'admin')), Date.now());
 }
+
+/**
+ * Failed sign-ins are counted per address. An IPv6 user usually holds a whole /64, so the count
+ * is kept per /64 there.
+ */
+function clientKey(c: AppContext): string {
+  const ip = (c.req.header('cf-connecting-ip') ?? 'local').toLowerCase();
+  if (!ip.includes(':')) return ip;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(ip);
+  if (mapped !== null) return mapped[1]!;
+  const [head = '', tail = ''] = ip.split('::');
+  const left = head === '' ? [] : head.split(':');
+  const right = tail === '' ? [] : tail.split(':');
+  const groups = ip.includes('::')
+    ? [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
+    : left;
+  return `${groups
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/u, ''))
+    .join(':')}::/64`;
+}
+
+/* ------------------------------------------------------------------ views -------------------- */
 
 /** What every screen is sent. The answer stays on the server until the host reveals it. */
 function toView(s: Snapshot, now: number) {
@@ -120,32 +160,95 @@ function viewKey(view: ReturnType<typeof toView>): string {
   return JSON.stringify(view);
 }
 
-const NO_STORE = { 'cache-control': 'no-store' } as const;
+/* ------------------------------------------------------------------ headers ------------------ */
+
+/** Sent with every response the Worker makes. Static files get the same from `public/_headers`. */
+const COMMON_HEADERS: Readonly<Record<string, string>> = {
+  'strict-transport-security': 'max-age=31536000',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
+};
+
+/** API responses are data, never documents. */
+const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+
+/**
+ * The pages' own policy: Q2's shape. Scripts run only with this response's nonce (and what they
+ * load); `'self'` is only a fallback for browsers without `'strict-dynamic'`. Trusted Types with
+ * no policies at all means no string ever reaches an HTML sink.
+ */
+function pageCsp(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    "style-src 'self'",
+    "img-src 'self'",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+  ].join('; ');
+}
+
+const PAGE_HEADERS: Readonly<Record<string, string>> = {
+  ...COMMON_HEADERS,
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-embedder-policy': 'require-corp',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=(self)',
+  // Each response carries its own nonce, so no cache may hand one page to another visitor.
+  'cache-control': 'private, no-cache',
+  'content-type': 'text/html; charset=utf-8',
+};
+
+/* ------------------------------------------------------------------ API guard ---------------- */
 
 app.use('/api/*', async (c, next) => {
-  // Cross-site requests cannot act: state changes need a same-origin JSON POST.
   if (c.req.method === 'POST') {
+    // State changes come only from this origin's own pages: fetch metadata first, Origin as well.
+    const site = c.req.header('sec-fetch-site');
+    if (site !== undefined && site !== 'same-origin') return c.json({ error: 'cross_site' }, 403);
     const origin = c.req.header('origin');
     if (origin !== undefined && origin !== new URL(c.req.url).origin) {
       return c.json({ error: 'cross_origin' }, 403);
     }
-    if (!(c.req.header('content-type') ?? '').startsWith('application/json')) {
+    if (!/^application\/json\s*(;|$)/iu.test(c.req.header('content-type') ?? '')) {
       return c.json({ error: 'json_required' }, 415);
     }
   }
   await next();
-  c.header('cache-control', 'no-store');
-  c.header('x-content-type-options', 'nosniff');
+  const headers = c.res.headers;
+  for (const [name, value] of Object.entries(COMMON_HEADERS)) headers.set(name, value);
+  headers.set('content-security-policy', API_CSP);
+  if (!headers.has('cache-control')) headers.set('cache-control', 'no-store');
 });
 
+app.post(
+  '/api/*',
+  bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: 'payload_too_large' }, 413) }),
+);
+
+/** The JSON object in a request body, or an empty one. */
+async function readBody(c: AppContext): Promise<Record<string, unknown>> {
+  const body: unknown = await c.req.json().catch(() => undefined);
+  return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+/* ------------------------------------------------------------------ audience API ------------- */
+
 /** The server clock, for the screens to line their countdown up with `endsAt`. */
-app.get('/api/time', (c) => c.json({ now: Date.now() }, 200, NO_STORE));
+app.get('/api/time', (c) => c.json({ now: Date.now() }));
 
 /** One state read, for screens that cannot hold a stream open. */
 app.get('/api/state', async (c) => {
   const observer = c.req.query('observer') === '1';
   if (!observer && c.req.query('hb') === '1') {
-    const sid = await ensureSession(c);
+    const sid = await ensureParticipant(c);
     c.executionCtx.waitUntil(heartbeat(c.env.DB, sid, Date.now()).catch(() => undefined));
   }
   const { snapshot } = await getSnapshot(c.env.DB, POLL_MAX_AGE_MS);
@@ -156,7 +259,7 @@ app.get('/api/state', async (c) => {
 /** Server-sent events: the state whenever it changes, and at least every 15 seconds. */
 app.get('/api/stream', async (c) => {
   const observer = c.req.query('observer') === '1';
-  const sid = observer ? undefined : await ensureSession(c);
+  const sid = observer ? undefined : await ensureParticipant(c);
   const db = c.env.DB;
   const signal = c.req.raw.signal;
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
@@ -211,21 +314,23 @@ app.get('/api/stream', async (c) => {
   });
 });
 
-/** This screen's own votes, so a reload keeps showing what it answered. */
+/** This screen's own votes, so a reload keeps showing what it answered. Starts a session. */
 app.get('/api/me', async (c) => {
-  const sid = await ensureSession(c);
+  const sid = await ensureParticipant(c);
   return c.json({ votes: await votesOf(c.env.DB, sid) });
 });
 
+/** A vote needs a session the server issued earlier (GET /api/me or the stream). */
 app.post('/api/vote', async (c) => {
-  const body = await c.req.json<{ questionId?: unknown; choice?: unknown }>().catch(() => ({}) as Record<string, unknown>);
+  const sid = await currentParticipant(c);
+  if (sid === undefined) return c.json({ ok: false, error: 'no_session' }, 401);
+  const body = await readBody(c);
   const questionId = body.questionId;
   const choice = body.choice;
   if (typeof questionId !== 'string' || !QUESTION_IDS.has(questionId)) {
-    return c.json({ error: 'invalid_question' }, 400);
+    return c.json({ ok: false, error: 'invalid_question' }, 400);
   }
-  if (choice !== 'safe' && choice !== 'danger') return c.json({ error: 'invalid_choice' }, 400);
-  const sid = await ensureSession(c);
+  if (choice !== 'safe' && choice !== 'danger') return c.json({ ok: false, error: 'invalid_choice' }, 400);
   const result = await castVote(c.env.DB, sid, questionId as QuestionId, choice as Choice);
   if (result.ok) return c.json({ ok: true, questionId, round: result.round, choice: result.choice });
   if (result.reason === 'already_voted') {
@@ -234,56 +339,57 @@ app.post('/api/vote', async (c) => {
   return c.json({ ok: false, error: result.reason }, 409);
 });
 
-/* ---------------------------------------------------------------- host ---------------------- */
+/* ------------------------------------------------------------------ host API ----------------- */
 
-const failedLogins = new Map<string, { count: number; until: number }>();
-const LOGIN_WINDOW_MS = 10 * 60_000;
-const LOGIN_MAX_FAILURES = 10;
-
-app.get('/api/admin/session', async (c) =>
-  c.json({ configured: adminSecret(c.env) !== undefined, authenticated: await isAdmin(c) }),
-);
+app.get('/api/admin/session', async (c) => {
+  const state = adminPasswordState(c.env);
+  return c.json({
+    configured: state === 'ok',
+    ...(state === 'ok' ? {} : { reason: state, minLength: MIN_ADMIN_PASSWORD_LENGTH }),
+    authenticated: state === 'ok' && (await isHost(c)),
+  });
+});
 
 app.post('/api/admin/login', async (c) => {
-  const secret = adminSecret(c.env);
-  if (secret === undefined) return c.json({ error: 'admin_not_configured' }, 503);
-  const ip = c.req.header('cf-connecting-ip') ?? 'local';
+  const state = adminPasswordState(c.env);
+  if (state !== 'ok') return c.json({ error: 'admin_not_configured', reason: state }, 503);
+  const db = c.env.DB;
+  const key = clientKey(c);
   const now = Date.now();
-  const record = failedLogins.get(ip);
-  if (record !== undefined && record.until > now && record.count >= LOGIN_MAX_FAILURES) {
-    return c.json({ error: 'too_many_attempts' }, 429);
+  const blockedFor = await loginBlockedFor(db, key, now);
+  if (blockedFor > 0) {
+    const retryAfter = Math.ceil(blockedFor / 1000);
+    c.header('retry-after', String(retryAfter));
+    return c.json({ error: 'too_many_attempts', retryAfter }, 429);
   }
-  const body = await c.req.json<{ password?: unknown }>().catch(() => ({}) as Record<string, unknown>);
-  const password = typeof body.password === 'string' ? body.password : '';
+  const body = await readBody(c);
+  const password = typeof body.password === 'string' ? body.password.slice(0, MAX_PASSWORD_LENGTH) : '';
   if (!(await safeEqual(password, c.env.ADMIN_PASSWORD!))) {
-    const next = record !== undefined && record.until > now ? record.count + 1 : 1;
-    failedLogins.set(ip, { count: next, until: now + LOGIN_WINDOW_MS });
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await recordLoginFailure(db, key, now);
+    await new Promise((resolve) => setTimeout(resolve, FAILED_LOGIN_DELAY_MS));
     return c.json({ error: 'wrong_password' }, 401);
   }
-  failedLogins.delete(ip);
-  const expires = String(now + ADMIN_MAX_AGE_S * 1000);
-  setCookie(c, ADMIN_COOKIE, await createSigned(secret, 'admin', expires), {
-    path: '/api',
-    httpOnly: true,
-    secure: isSecure(c),
-    sameSite: 'Strict',
-    maxAge: ADMIN_MAX_AGE_S,
-  });
+  const previous = getCookie(c, cookieName(c, 'admin'));
+  const [id] = await Promise.all([
+    openAdminSession(c.env, now),
+    clearLoginFailures(db, key),
+    closeAdminSession(c.env, previous),
+  ]);
+  setCookie(c, cookieName(c, 'admin'), id, cookieOptions(c, 'Strict', ADMIN_SESSION_MS / 1000));
   return c.json({ ok: true });
 });
 
-app.post('/api/admin/logout', (c) => {
-  deleteCookie(c, ADMIN_COOKIE, { path: '/api', secure: isSecure(c) });
+/** Ends the session on the server too, so a copied cookie stops working. */
+app.post('/api/admin/logout', async (c) => {
+  await closeAdminSession(c.env, getCookie(c, cookieName(c, 'admin')));
+  deleteCookie(c, cookieName(c, 'admin'), { path: '/', secure: isSecure(c) });
   return c.json({ ok: true });
 });
 
 app.post('/api/admin/action', async (c) => {
-  if (adminSecret(c.env) === undefined) return c.json({ error: 'admin_not_configured' }, 503);
-  if (!(await isAdmin(c))) return c.json({ error: 'unauthorized' }, 401);
-  const body = await c.req
-    .json<{ type?: unknown; questionId?: unknown; revealed?: unknown }>()
-    .catch(() => ({}) as Record<string, unknown>);
+  if (adminPasswordState(c.env) !== 'ok') return c.json({ error: 'admin_not_configured' }, 503);
+  if (!(await isHost(c))) return c.json({ error: 'unauthorized' }, 401);
+  const body = await readBody(c);
   let action: HostAction;
   switch (body.type) {
     case 'select':
@@ -310,12 +416,39 @@ app.post('/api/admin/action', async (c) => {
 
 app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));
 
+/* ------------------------------------------------------------------ pages -------------------- */
+
+/**
+ * The two pages are rendered here, not served from `public/`, so each response carries its own
+ * nonce on every <script> and the matching policy in its header.
+ */
+function servePage(render: (nonce: string) => string, extra: Record<string, string> = {}): Response {
+  const nonce = randomToken(18);
+  return new Response(render(nonce), {
+    headers: { ...PAGE_HEADERS, ...extra, 'content-security-policy': pageCsp(nonce) },
+  });
+}
+
+app.get('/', () => servePage(participantPage));
+app.get('/admin', () => servePage(adminPage, { 'x-robots-tag': 'noindex' }));
+app.get('/admin/', (c) => c.redirect('/admin', 301));
+app.get('/index.html', (c) => c.redirect('/', 301));
+
 app.onError((error, c) => {
   console.error(error);
-  return c.json({ error: 'server_error' }, 500, NO_STORE);
+  return c.json({ error: 'server_error' }, 500, {
+    ...COMMON_HEADERS,
+    'content-security-policy': API_CSP,
+    'cache-control': 'no-store',
+  });
 });
 
-/** Everything else is a static file from `public/`. */
-app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+/**
+ * Static files in `public/` are served before this Worker runs (with the headers in
+ * `public/_headers`), so whatever reaches here does not exist.
+ */
+app.all('*', (c) =>
+  c.text('Not found', 404, { ...COMMON_HEADERS, 'content-security-policy': API_CSP, 'cache-control': 'no-store' }),
+);
 
 export default app;

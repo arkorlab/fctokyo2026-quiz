@@ -1,7 +1,7 @@
 import { DURATION_MS, GRACE_MS, QUESTIONS, type Choice, type QuestionId } from './quiz.ts';
 
 /**
- * The same statements as `migrations/0001_init.sql`, one per entry. Arkor applies the migration on
+ * The same statements as `migrations/*.sql`, one per entry. Arkor applies the migration on
  * deploy; this copy creates the tables if a request ever finds them missing (a fresh local
  * database, or a database bound without its migrations), so the app never needs a manual step.
  */
@@ -13,11 +13,14 @@ const SCHEMA: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS votes_session ON votes (session_id)`,
   `CREATE TABLE IF NOT EXISTS participants (session_id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS participants_seen ON participants (last_seen)`,
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS admin_sessions (id_hash TEXT PRIMARY KEY, pw_tag TEXT NOT NULL, expires_at INTEGER NOT NULL) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS login_failures (ip TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL) WITHOUT ROWID`,
   `INSERT OR IGNORE INTO quiz_state (id) VALUES (1)`,
   `INSERT OR IGNORE INTO rounds (question_id, round) VALUES ${QUESTIONS.map((q) => `('${q.id}', 1)`).join(', ')}`,
 ];
 
-async function applySchema(db: D1Database): Promise<void> {
+export async function applySchema(db: D1Database): Promise<void> {
   await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
 }
 

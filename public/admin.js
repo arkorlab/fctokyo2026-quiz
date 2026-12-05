@@ -71,14 +71,18 @@ async function checkSession() {
     const session = await response.json();
     if (!session.configured) {
       setView('login');
-      showLoginError('ADMIN_PASSWORD が設定されていません。Arkor の環境変数に設定してから再デプロイしてください。');
+      showLoginError(
+        session.reason === 'weak'
+          ? `ADMIN_PASSWORD が短すぎるためロックしています。${session.minLength} 文字以上に変更して再デプロイしてください。`
+          : 'ADMIN_PASSWORD が設定されていません。Arkor の環境変数に設定してから再デプロイしてください。',
+      );
       els.password.disabled = true;
-      els.loginSubmit.disabled = true;
       return;
     }
     if (session.authenticated) startStage();
     else {
       setView('login');
+      els.loginSubmit.disabled = false;
       els.password.focus();
     }
   } catch {
@@ -92,14 +96,15 @@ els.loginForm.addEventListener('submit', async (event) => {
   els.loginSubmit.disabled = true;
   showLoginError(undefined);
   try {
-    const { status, ok } = await postJSON('/api/admin/login', { password: els.password.value });
+    const { status, ok, data } = await postJSON('/api/admin/login', { password: els.password.value });
     if (ok) {
       els.password.value = '';
       startStage();
     } else if (status === 429) {
-      showLoginError('試行回数が多すぎます。しばらく待ってからお試しください。');
+      const minutes = Math.max(1, Math.ceil((data.retryAfter ?? 60) / 60));
+      showLoginError(`失敗が続いたため一時的にロックしています。約 ${minutes} 分後にお試しください。`);
     } else if (status === 503) {
-      showLoginError('ADMIN_PASSWORD が設定されていません。');
+      showLoginError('ADMIN_PASSWORD が未設定か短すぎます。');
     } else {
       showLoginError('パスワードが違います。');
       els.password.select();
@@ -143,6 +148,9 @@ function startStage() {
   });
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** The join QR code, drawn as one SVG path from the module grid (no markup strings). */
 function renderJoin() {
   const url = `${location.origin}/`;
   els.joinUrl.textContent = location.host;
@@ -150,8 +158,19 @@ function renderJoin() {
   const qr = globalThis.qrcode(0, 'M');
   qr.addData(url);
   qr.make();
-  // The generator writes only geometry (a rect and one path), no script or style.
-  els.qr.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+  const size = qr.getModuleCount();
+  let d = '';
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) if (qr.isDark(row, col)) d += `M${col} ${row}h1v1h-1z`;
+  }
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', d);
+  path.setAttribute('fill', '#000');
+  svg.append(path);
+  els.qr.replaceChildren(svg);
 }
 
 function render() {

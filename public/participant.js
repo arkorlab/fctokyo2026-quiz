@@ -205,7 +205,13 @@ async function vote(choice) {
   pending = choice;
   render();
   try {
-    const { data } = await postJSON('/api/vote', { questionId: asked.question.id, choice });
+    const body = { questionId: asked.question.id, choice };
+    let { status, data } = await postJSON('/api/vote', body);
+    if (status === 401) {
+      // The session cookie was lost (cleared, or blocked until now): get one, then try once more.
+      await loadMyVotes();
+      ({ data } = await postJSON('/api/vote', body));
+    }
     if (data.ok) {
       myVotes[`${data.questionId}:${data.round}`] = data.choice;
       saveVotes();

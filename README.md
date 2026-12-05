@@ -7,7 +7,7 @@
 | 画面   | URL      | 内容                                                                         |
 | ------ | -------- | ---------------------------------------------------------------------------- |
 | 参加者 | `/`      | 問題、20 秒カウントダウン、2 択ボタン（1 問 1 票）、リアルタイム集計          |
-| ホスト | `/admin` | `ADMIN_PASSWORD` でログイン。操作パネル、投影用の大きな集計・残り秒数・参加者数・参加用 QR |
+| ホスト | `/admin` | `ADMIN_PASSWORD`（12 文字以上）でログイン。操作パネル、投影用の大きな集計・残り秒数・参加者数・参加用 QR |
 
 ## 問題
 
@@ -32,15 +32,36 @@
 - **タイマーはサーバー時刻基準**: ホストがスタートするとサーバーが `endsAt = now + 20s` を保存して配信します。
   各画面は `/api/time` との往復から時計のずれを NTP 方式（最小 RTT のサンプル）で求め、
   `endsAt − サーバー現在時刻` で残り秒数とプログレスバーを描きます。端末の時計がずれていても全員同時に 0 になります。
-- **1 問 1 票**: 署名付き HttpOnly Cookie のセッション ID と、`(問題, ラウンド, セッション)` の主キーで二重投票を拒否。
+- **1 問 1 票**: サーバーが発行した署名付き HttpOnly Cookie のセッション ID と、`(問題, ラウンド, セッション)` の主キーで二重投票を拒否。
   受付判定（受付中か・`endsAt` 前か）と書き込みは 1 つの SQL 文で行うため、締切後の票は入りません
   （0 秒直前に押した票のために 750ms の猶予あり。強制締切には猶予なし）。「票リセット」はその問題のラウンドを
   進めるので、全員がもう一度投票できます。
-- **ホスト認証**: `ADMIN_PASSWORD` と照合し、署名付き Cookie（HttpOnly・SameSite=Strict・12 時間）を発行。
-  操作 API は同一オリジンの JSON POST だけを受け付けます。ログイン失敗には遅延と回数制限があります。
 - **参加者数**: 接続中の画面が 20 秒ごとに D1 へチェックインし、45 秒以内にチェックインしたセッション数を表示します。
-- **このページ自身の CSP**: `script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'` ほか
-  （[`public/_headers`](public/_headers)）。インラインスクリプト・インラインスタイルはありません。
+
+## セキュリティ
+
+- **このアプリ自身の CSP は Q2 と同じ形**: `/` と `/admin` は Worker が描画し（[`src/pages/`](src/pages)）、
+  レスポンスごとの nonce を `<script>` に付けて `script-src 'self' 'nonce-…' 'strict-dynamic'` を送ります。
+  加えて `object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` と
+  **Trusted Types**（`require-trusted-types-for 'script'; trusted-types 'none'`）。DOM は `textContent` と
+  `createElement(NS)` だけで組み立てており、HTML 文字列をどこにも代入しません（QR コードも SVG 要素で描画）。
+  インラインスクリプト・インラインスタイル・`eval` はありません。詳細は `pageCsp()`（[`src/index.ts`](src/index.ts)）。
+- **その他のヘッダー**: HSTS、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、
+  `Referrer-Policy: same-origin`、COOP / COEP（cross-origin isolated）、CORP、`Permissions-Policy`。
+  API の応答は `default-src 'none'` と `Cache-Control: no-store`。静的ファイルは [`public/_headers`](public/_headers)。
+- **Cookie**: 本番（HTTPS）では `__Host-sid` / `__Host-admin`（`Secure; Path=/; HttpOnly`、
+  ホストは `SameSite=Strict`）。ローカルの http では `quiz_sid` / `quiz_admin`。
+- **ホスト認証**: `ADMIN_PASSWORD` は 12 文字未満ならロックしたままにします（未設定と同じ扱い）。照合は
+  ハッシュどうしの定数時間比較。ログインするとランダムなセッション ID を Cookie に入れ、D1 にはその SHA-256 だけを
+  保存します（12 時間）。ログアウトはサーバー側でも無効化し、`ADMIN_PASSWORD` を変えると全セッションが無効になります。
+  Cookie の署名鍵はパスワードから導出せず、`SESSION_SECRET`（32 文字以上）か、初回に生成して D1 に保存した乱数です。
+- **総当たり対策**: 失敗はアドレス単位（IPv6 は /64 単位）で D1 に数え、10 分間に 10 回失敗すると
+  `429` + `Retry-After` で拒否します（全 isolate 共通）。失敗のたびに 400ms 遅らせます。
+- **CSRF**: 状態を変える API は `POST` + `Content-Type: application/json` のみ。`Sec-Fetch-Site` が
+  `same-origin` 以外、または `Origin` が異なる場合は `403`。本文は 4KB まで（超えると `413`）。
+- **答えの秘匿**: 正解と解説は「正解表示」まで配信しません（API の応答にも含めません）。
+- **既知の制約**: ログイン不要の匿名投票なので、Cookie を消せば別人として投票できます（1 問 1 票は
+  「同じブラウザーで」の意味です）。ログインや端末認証を足さない限り防げないため、参加しやすさを優先しています。
 
 ## Arkor へのデプロイ
 
@@ -48,8 +69,8 @@
    プロジェクト名は `fctokyo2026-quiz`（`https://fctokyo2026-quiz.arkor.app/`）。
 2. **バインディング**で D1 データベースを追加します。名前は **`DB`**。場所は会場に近い地域
    （日本開催ならアジア太平洋）を選ぶと投票の書き込みが速くなります（作成後は変更できません）。
-3. **環境変数**に **`ADMIN_PASSWORD`**（シークレット）を設定します。任意で `SESSION_SECRET`
-   （参加者 Cookie の署名鍵。未設定なら `ADMIN_PASSWORD` から導出）も設定できます。
+3. **環境変数**に **`ADMIN_PASSWORD`**（シークレット、**12 文字以上**）を設定します。任意で `SESSION_SECRET`
+   （32 文字以上。参加者 Cookie の署名鍵。未設定なら初回に乱数を生成して D1 に保存）も設定できます。
 4. デプロイします。D1 のテーブルは `migrations/` から Arkor が作成します（見つからない場合はアプリが初回リクエストで作成します）。
 
 `wrangler.jsonc` の `database_id` はローカル開発専用です。Arkor はバインディングを名前（`DB`）で対応付けます。
@@ -58,7 +79,7 @@
 
 ```bash
 npm install
-echo 'ADMIN_PASSWORD=local-admin' > .dev.vars
+echo 'ADMIN_PASSWORD=local-admin-password' > .dev.vars
 npm run db:migrate:local
 npm run dev            # http://127.0.0.1:8787 と http://127.0.0.1:8787/admin
 npm run typecheck
@@ -67,7 +88,7 @@ npm run typecheck
 ## 負荷テスト
 
 ```bash
-npm run loadtest -- http://127.0.0.1:8787 300 local-admin q1
+npm run loadtest -- http://127.0.0.1:8787 300 local-admin-password q1
 ```
 
 N 人が SSE で接続したまま 8 秒以内に 1 票ずつ投票し、一部は再投票を試みます。受付数、投票のレイテンシー、
@@ -75,10 +96,10 @@ N 人が SSE で接続したまま 8 秒以内に 1 票ずつ投票し、一部�
 本番のクイズ中には実行しないでください。** ローカル（wrangler dev）で 300 人の結果は次のとおりでした。
 
 ```
-all streams live: first event p50 543 ms, p95 551 ms
-screens saw 'open': p50 365 ms, p95 444 ms, max 472 ms
-votes accepted 300/300; vote latency p50 8 ms, p95 17 ms, max 30 ms
-final tally {"safe":120,"danger":180} on every screen within 1140 ms of the last vote
+all streams live: first event p50 428 ms, p95 430 ms
+screens saw 'open': p50 413 ms, p95 420 ms, max 420 ms
+votes accepted 300/300; vote latency p50 6 ms, p95 10 ms, max 33 ms
+final tally {"safe":112,"danger":188} on every screen within 1095 ms of the last vote
 vote after the window: 409 {"ok":false,"error":"closed"}
 ```
 

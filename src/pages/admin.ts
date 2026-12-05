@@ -1,4 +1,5 @@
-<!doctype html>
+/** The host page (`/admin`). Every <script> carries this response's CSP nonce. */
+export const adminPage = (nonce: string): string => `<!doctype html>
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
@@ -9,8 +10,8 @@
     <link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/admin.css" />
-    <script src="/vendor/qrcode.js" defer></script>
-    <script type="module" src="/admin.js"></script>
+    <script nonce="${nonce}" src="/vendor/qrcode.js" defer></script>
+    <script nonce="${nonce}" type="module" src="/admin.js"></script>
   </head>
   <body data-view="loading">
     <header class="topbar">
@@ -34,7 +35,7 @@
 
     <!-- Sign in -->
     <main class="login" data-when="login" hidden>
-      <form class="card login-card" id="login-form">
+      <form class="card login-card" id="login-form" method="post">
         <div class="login-head">
           <h1 class="login-title">ホスト画面</h1>
           <p class="caption">ADMIN_PASSWORD に設定したパスワードを入力してください。</p>
@@ -42,11 +43,12 @@
         <div class="alert" id="login-error" role="alert" hidden>
           <span class="alert-title" id="login-error-text"></span>
         </div>
+        <input type="text" name="username" autocomplete="username" value="host" hidden />
         <label class="field">
           <span class="label">パスワード</span>
           <input class="input" type="password" id="password" name="password" autocomplete="current-password" required />
         </label>
-        <button type="submit" class="button button-primary" id="login-submit">ログイン</button>
+        <button type="submit" class="button button-primary" id="login-submit" disabled>ログイン</button>
       </form>
     </main>
 
@@ -157,3 +159,4 @@
     </button>
   </body>
 </html>
+`;

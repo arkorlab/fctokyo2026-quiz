@@ -1,11 +1,11 @@
 // Load test: N participants hold the live stream open and vote once while the host runs a question.
 //
 //   node scripts/loadtest.mjs <base-url> <participants> <admin-password> [question]
-//   node scripts/loadtest.mjs http://127.0.0.1:8787 300 local-admin q1
+//   node scripts/loadtest.mjs http://127.0.0.1:8787 300 local-admin-password q1
 //
 // It resets the question's votes first. Do not point it at a quiz in progress.
 
-const [base = 'http://127.0.0.1:8787', countArg = '200', password = 'local-admin', questionId = 'q1'] =
+const [base = 'http://127.0.0.1:8787', countArg = '200', password = 'local-admin-password', questionId = 'q1'] =
   process.argv.slice(2);
 const N = Number(countArg);
 

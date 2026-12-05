@@ -1,4 +1,5 @@
-<!doctype html>
+/** The participant page (`/`). Every <script> carries this response's CSP nonce. */
+export const participantPage = (nonce: string): string => `<!doctype html>
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
@@ -11,7 +12,7 @@
     <link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/participant.css" />
-    <script type="module" src="/participant.js"></script>
+    <script nonce="${nonce}" type="module" src="/participant.js"></script>
   </head>
   <body>
     <header class="topbar">
@@ -129,3 +130,4 @@
     </footer>
   </body>
 </html>
+`;
